@@ -1,0 +1,272 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum WorkspaceType {
+  PLATFORM
+  LABEL
+  ARTIST
+}
+
+enum MembershipStatus {
+  INVITED
+  ACTIVE
+  SUSPENDED
+}
+
+enum RoleKind {
+  SYSTEM
+  CUSTOM
+}
+
+enum SystemRoleKey {
+  OWNER
+  ADMIN
+  EDITOR
+  VIEWER
+}
+
+enum ArtistAccess {
+  VIEW
+  MANAGE
+}
+
+model Artist {
+  id                String            @id @default(cuid())
+  name              String            @unique
+  tracks            Track[]
+  workspaceAccesses WorkspaceArtist[]
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+}
+
+model Track {
+  id            String         @id @default(cuid())
+  title         String
+  artistId      String
+  artist        Artist         @relation(fields: [artistId], references: [id], onDelete: Restrict)
+  album         String
+  durationLabel String
+  coverGradient String
+  audioUrl      String
+  accent        String
+  lyrics        LyricLine[]
+  favorites     Favorite[]
+  playHistory   PlayHistory[]
+  playlistItems PlaylistItem[]
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@index([artistId])
+}
+
+model LyricLine {
+  id        String   @id @default(cuid())
+  trackId   String
+  track     Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  startMs   Int
+  endMs     Int
+  text      String
+  sortOrder Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([trackId, sortOrder])
+  @@index([trackId, startMs])
+}
+
+model User {
+  id                String                @id @default(cuid())
+  username          String?               @unique
+  phone             String?               @unique
+  email             String?
+  passwordHash      String?
+  displayName       String
+  avatarUrl         String?
+  status            UserStatus            @default(ACTIVE)
+  favorites         Favorite[]
+  playHistory       PlayHistory[]
+  playlists         Playlist[]
+  memberships       WorkspaceMembership[] @relation("MembershipUser")
+  invitations       WorkspaceMembership[] @relation("MembershipInviter")
+  createdWorkspaces Workspace[]           @relation("WorkspaceCreator")
+  auditLogs         AuditLog[]            @relation("AuditActor")
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+
+  @@index([email])
+}
+
+model Workspace {
+  id          String                @id @default(cuid())
+  slug        String                @unique
+  name        String
+  type        WorkspaceType
+  createdById String?
+  createdBy   User?                 @relation("WorkspaceCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  memberships WorkspaceMembership[]
+  roles       WorkspaceRole[]
+  artists     WorkspaceArtist[]
+  auditLogs   AuditLog[]
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+
+  @@index([type])
+}
+
+model WorkspaceMembership {
+  id                  String           @id @default(cuid())
+  workspaceId         String
+  userId              String
+  status              MembershipStatus @default(INVITED)
+  invitedById         String?
+  invitedAt           DateTime         @default(now())
+  invitationExpiresAt DateTime?
+  acceptedAt          DateTime?
+  suspendedAt         DateTime?
+  workspace           Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user                User             @relation("MembershipUser", fields: [userId], references: [id], onDelete: Cascade)
+  invitedBy           User?            @relation("MembershipInviter", fields: [invitedById], references: [id], onDelete: SetNull)
+  roles               MembershipRole[]
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  @@unique([workspaceId, userId])
+  @@index([userId, status])
+  @@index([workspaceId, status])
+}
+
+model WorkspaceRole {
+  id          String           @id @default(cuid())
+  workspaceId String
+  name        String
+  description String?
+  kind        RoleKind         @default(CUSTOM)
+  systemKey   SystemRoleKey?
+  workspace   Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  permissions RolePermission[]
+  members     MembershipRole[]
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@unique([workspaceId, name])
+  @@unique([workspaceId, systemKey])
+  @@index([workspaceId, kind])
+}
+
+model RolePermission {
+  roleId        String
+  permissionKey String
+  role          WorkspaceRole @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionKey])
+  @@index([permissionKey])
+}
+
+model MembershipRole {
+  membershipId String
+  roleId       String
+  membership   WorkspaceMembership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  role         WorkspaceRole       @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@id([membershipId, roleId])
+  @@index([roleId])
+}
+
+model WorkspaceArtist {
+  workspaceId String
+  artistId    String
+  access      ArtistAccess @default(VIEW)
+  workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  artist      Artist       @relation(fields: [artistId], references: [id], onDelete: Cascade)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@id([workspaceId, artistId])
+  @@index([artistId])
+}
+
+model AuditLog {
+  id          String     @id @default(cuid())
+  workspaceId String?
+  actorId     String?
+  action      String
+  targetType  String
+  targetId    String?
+  beforeState Json?
+  afterState  Json?
+  ipAddress   String?
+  userAgent   String?
+  workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  actor       User?      @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  createdAt   DateTime   @default(now())
+
+  @@index([workspaceId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+}
+
+model Favorite {
+  userId    String
+  trackId   String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  track     Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([userId, trackId])
+  @@index([userId, createdAt])
+}
+
+model PlayHistory {
+  id           String   @id @default(cuid())
+  userId       String
+  trackId      String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  track        Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  progressMs   Int      @default(0)
+  playCount    Int      @default(1)
+  completed    Boolean  @default(false)
+  lastPlayedAt DateTime @default(now())
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([userId, trackId])
+  @@index([userId, lastPlayedAt])
+}
+
+model Playlist {
+  id          String         @id @default(cuid())
+  ownerId     String
+  owner       User           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  coverUrl    String?
+  isPublic    Boolean        @default(false)
+  items       PlaylistItem[]
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@index([ownerId, updatedAt])
+}
+
+model PlaylistItem {
+  id         String   @id @default(cuid())
+  playlistId String
+  trackId    String
+  playlist   Playlist @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+  track      Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  position   Int
+  addedAt    DateTime @default(now())
+
+  @@unique([playlistId, trackId])
+  @@index([playlistId, position])
+}
