@@ -45,10 +45,13 @@ async function main() {
           },
         },
         album: track.album,
+        durationMs: track.durationMs,
         durationLabel: track.durationLabel,
         coverGradient: track.coverGradient,
         audioUrl: track.audioUrl,
         accent: track.accent,
+        status: "PUBLISHED",
+        publishedAt: new Date(),
         lyrics: {
           create: track.lyrics.map((line, index) => ({
             startMs: line.startMs,

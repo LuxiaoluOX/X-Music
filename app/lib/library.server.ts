@@ -24,7 +24,7 @@ export async function getUserLibrary(userId: string) {
           description: true,
           items: {
             select: { trackId: true },
-            orderBy: { position: "asc" },
+            orderBy: [{ position: "asc" }, { id: "asc" }],
           },
         },
         orderBy: { updatedAt: "desc" },
@@ -117,12 +117,14 @@ export async function addTrackToPlaylist(
   trackId: string,
 ) {
   return db.$transaction(async (transaction) => {
-    const playlist = await transaction.playlist.findFirst({
-      where: { id: playlistId, ownerId },
-      select: { id: true },
-    });
+    const playlist = await transaction.$queryRaw<Array<{ id: string }>>`
+      SELECT "id"
+      FROM "Playlist"
+      WHERE "id" = ${playlistId} AND "ownerId" = ${ownerId}
+      FOR UPDATE
+    `;
 
-    if (!playlist) {
+    if (playlist.length === 0) {
       return null;
     }
 

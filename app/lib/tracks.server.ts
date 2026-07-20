@@ -3,6 +3,7 @@ import type { Track } from "./music";
 
 export async function getTracks(): Promise<Track[]> {
   const tracks = await db.track.findMany({
+    where: { status: "PUBLISHED" },
     include: {
       artist: true,
       lyrics: {
@@ -21,6 +22,7 @@ export async function getTracks(): Promise<Track[]> {
     title: track.title,
     artist: track.artist.name,
     album: track.album,
+    durationMs: track.durationMs,
     durationLabel: track.durationLabel,
     coverGradient: track.coverGradient,
     audioUrl: track.audioUrl,
