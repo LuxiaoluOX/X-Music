@@ -1,5 +1,6 @@
 import { createCookieSessionStorage } from "react-router";
 import { createHash, randomBytes } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import { db } from "./db.server";
 
 type SessionData = {
@@ -7,6 +8,8 @@ type SessionData = {
 };
 
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
+
+type SessionClient = Pick<Prisma.TransactionClient, "session">;
 
 const configuredSecret = process.env.SESSION_SECRET;
 
@@ -83,9 +86,12 @@ export async function destroyUserSession(request: Request) {
   return destroySession(session);
 }
 
-async function createDatabaseSession(userId: string) {
+export async function createDatabaseSession(
+  userId: string,
+  client: SessionClient = db,
+) {
   const sessionToken = randomBytes(32).toString("base64url");
-  await db.session.create({
+  await client.session.create({
     data: {
       tokenHash: hashSessionToken(sessionToken),
       userId,
@@ -93,6 +99,16 @@ async function createDatabaseSession(userId: string) {
     },
   });
   return sessionToken;
+}
+
+export async function revokeAllUserSessions(
+  userId: string,
+  client: SessionClient = db,
+) {
+  return client.session.updateMany({
+    where: { userId, revokedAt: null, expiresAt: { gt: new Date() } },
+    data: { revokedAt: new Date() },
+  });
 }
 
 async function revokeDatabaseSession(sessionToken: string | undefined) {
