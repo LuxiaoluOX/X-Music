@@ -14,7 +14,8 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:studio": "prisma studio",
     "auth:bootstrap-owner": "tsx prisma/bootstrap-owner.ts",
-    "test": "vitest run"
+    "test": "vitest run --exclude 'tests/**/*.integration.test.ts'",
+    "test:integration": "vitest run tests/database.integration.test.ts --maxWorkers=1"
   },
   "dependencies": {
     "@phosphor-icons/react": "^2.1.10",
@@ -35,6 +36,7 @@
     "@tailwindcss/vite": "^4.2.2",
     "@testing-library/react": "^16.3.2",
     "@types/node": "^22",
+    "@types/pg": "^8.20.0",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "jsdom": "^29.1.1",

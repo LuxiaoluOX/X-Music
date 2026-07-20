@@ -2,6 +2,7 @@ import type { Route } from "./+types/admin-platform-accounts";
 import { data, Form } from "react-router";
 import { authorizationContext } from "../lib/authorization";
 import { auditRequestMetadata, requirePermission, requireSameOrigin } from "../lib/authorization.server";
+import { updatePlatformAccountStatus } from "../lib/accounts.server";
 import { db } from "../lib/db.server";
 import { WorkspaceServiceError } from "../lib/workspace.server";
 
@@ -26,22 +27,12 @@ export async function action({ request, context }: Route.ActionArgs) {
   const userId = String(form.get("userId") ?? "");
   const status = form.get("status") === "ACTIVE" ? "ACTIVE" : "SUSPENDED";
   try {
-    if (userId === auth.user.id && status === "SUSPENDED") throw new WorkspaceServiceError("You cannot suspend your own account.");
-    await db.$transaction(async (tx) => {
-      const user = await tx.user.findUnique({ where: { id: userId } });
-      if (!user) throw new WorkspaceServiceError("Account not found.");
-      if (status === "SUSPENDED") {
-        const platform = await tx.workspace.findFirst({ where: { type: "PLATFORM" } });
-        if (platform) {
-          const isOwner = await tx.workspaceMembership.findFirst({ where: { workspaceId: platform.id, userId, status: "ACTIVE", roles: { some: { role: { systemKey: "OWNER" } } } } });
-          if (isOwner) {
-            const owners = await tx.workspaceMembership.count({ where: { workspaceId: platform.id, status: "ACTIVE", userId: { not: userId }, roles: { some: { role: { systemKey: "OWNER" } } } } });
-            if (owners === 0) throw new WorkspaceServiceError("The last platform owner cannot be suspended.");
-          }
-        }
-      }
-      await tx.user.update({ where: { id: user.id }, data: { status } });
-      await tx.auditLog.create({ data: { workspaceId: auth.workspace.id, actorId: auth.user.id, action: "account.status_updated", targetType: "User", targetId: user.id, beforeState: { status: user.status }, afterState: { status }, ...auditRequestMetadata(request) } });
+    await updatePlatformAccountStatus({
+      userId,
+      status,
+      actorId: auth.user.id,
+      workspaceId: auth.workspace.id,
+      auditMetadata: auditRequestMetadata(request),
     });
     return { ok: true };
   } catch (error) {

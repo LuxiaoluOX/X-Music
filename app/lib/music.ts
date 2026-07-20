@@ -10,6 +10,7 @@ export type Track = {
   title: string;
   artist: string;
   album: string;
+  durationMs: number;
   durationLabel: string;
   coverGradient: string;
   audioUrl: string;

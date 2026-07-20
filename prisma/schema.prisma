@@ -11,6 +11,12 @@ enum UserStatus {
   SUSPENDED
 }
 
+enum TrackStatus {
+  DRAFT
+  PUBLISHED
+  UNLISTED
+}
+
 enum WorkspaceType {
   PLATFORM
   LABEL
@@ -55,10 +61,14 @@ model Track {
   artistId      String
   artist        Artist         @relation(fields: [artistId], references: [id], onDelete: Restrict)
   album         String
+  durationMs    Int
   durationLabel String
   coverGradient String
+  coverUrl      String?
   audioUrl      String
   accent        String
+  status        TrackStatus    @default(DRAFT)
+  publishedAt   DateTime?
   lyrics        LyricLine[]
   favorites     Favorite[]
   playHistory   PlayHistory[]
@@ -67,18 +77,20 @@ model Track {
   updatedAt     DateTime       @updatedAt
 
   @@index([artistId])
+  @@index([status, createdAt])
 }
 
 model LyricLine {
-  id        String   @id @default(cuid())
-  trackId   String
-  track     Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
-  startMs   Int
-  endMs     Int
-  text      String
-  sortOrder Int
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id          String   @id @default(cuid())
+  trackId     String
+  track       Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  startMs     Int
+  endMs       Int
+  text        String
+  sortOrder   Int
+  spatialData Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
   @@unique([trackId, sortOrder])
   @@index([trackId, startMs])
@@ -96,6 +108,7 @@ model User {
   favorites         Favorite[]
   playHistory       PlayHistory[]
   playlists         Playlist[]
+  sessions          Session[]
   memberships       WorkspaceMembership[] @relation("MembershipUser")
   invitations       WorkspaceMembership[] @relation("MembershipInviter")
   createdWorkspaces Workspace[]           @relation("WorkspaceCreator")
@@ -104,6 +117,19 @@ model User {
   updatedAt         DateTime              @updatedAt
 
   @@index([email])
+}
+
+model Session {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, expiresAt])
+  @@index([expiresAt])
 }
 
 model Workspace {
@@ -224,6 +250,7 @@ model Favorite {
 
   @@id([userId, trackId])
   @@index([userId, createdAt])
+  @@index([trackId])
 }
 
 model PlayHistory {
@@ -241,6 +268,7 @@ model PlayHistory {
 
   @@unique([userId, trackId])
   @@index([userId, lastPlayedAt])
+  @@index([trackId])
 }
 
 model Playlist {
@@ -268,5 +296,6 @@ model PlaylistItem {
   addedAt    DateTime @default(now())
 
   @@unique([playlistId, trackId])
-  @@index([playlistId, position])
+  @@unique([playlistId, position])
+  @@index([trackId])
 }
