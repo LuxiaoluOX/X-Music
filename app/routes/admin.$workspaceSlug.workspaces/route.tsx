@@ -1,10 +1,10 @@
-import type { Route } from "./+types/admin-platform-workspaces";
+import type { Route } from "./+types/route";
 import { data, useFetcher } from "react-router";
-import { authorizationContext } from "../lib/authorization";
-import { requirePermission, requireSameOrigin } from "../lib/authorization.server";
-import { db } from "../lib/db.server";
-import { normalizePhone } from "../lib/auth.server";
-import { createWorkspaceWithOwner, WorkspaceServiceError } from "../lib/workspace.server";
+import { authorizationContext } from "~/lib/authorization";
+import { requirePermission, requireSameOrigin } from "~/lib/authorization.server";
+import { db } from "~/lib/db.server";
+import { normalizePhone } from "~/lib/auth.server";
+import { createWorkspaceWithOwner, WorkspaceServiceError } from "~/lib/workspace.server";
 
 export async function loader({ context }: Route.LoaderArgs) {
   const auth = context.get(authorizationContext)!;

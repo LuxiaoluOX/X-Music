@@ -1,8 +1,8 @@
-import type { Route } from "./+types/admin-audit";
+import type { Route } from "./+types/route";
 import { Form } from "react-router";
-import { authorizationContext } from "../lib/authorization";
-import { requirePermission } from "../lib/authorization.server";
-import { db } from "../lib/db.server";
+import { authorizationContext } from "~/lib/authorization";
+import { requirePermission } from "~/lib/authorization.server";
+import { db } from "~/lib/db.server";
 
 export async function loader({ request, context }: Route.LoaderArgs) {
   const auth = context.get(authorizationContext)!;

@@ -1,7 +1,7 @@
-import type { Route } from "./+types/logout";
+import type { Route } from "./+types/route";
 import { Form, redirect } from "react-router";
-import { destroyUserSession } from "../lib/session.server";
-import { requireSameOrigin } from "../lib/authorization.server";
+import { destroyUserSession } from "~/lib/session.server";
+import { requireSameOrigin } from "~/lib/authorization.server";
 
 export async function action({ request }: Route.ActionArgs) {
   requireSameOrigin(request);

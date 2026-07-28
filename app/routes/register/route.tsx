@@ -1,13 +1,13 @@
-import type { Route } from "./+types/register";
+import type { Route } from "./+types/route";
 import { data, Form, Link, redirect, useNavigation } from "react-router";
 import {
   mergeGuestLibrary,
   registerUser,
   RegistrationError,
   safeReturnTo,
-} from "../lib/auth.server";
-import { requireSameOrigin } from "../lib/authorization.server";
-import { createUserSession, getSessionUser } from "../lib/session.server";
+} from "~/lib/auth.server";
+import { requireSameOrigin } from "~/lib/authorization.server";
+import { createUserSession, getSessionUser } from "~/lib/session.server";
 
 export function meta() {
   return [{ title: "Create account | X Music" }];

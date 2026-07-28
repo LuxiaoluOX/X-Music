@@ -1,13 +1,13 @@
-import type { Route } from "./+types/admin-members";
+import type { Route } from "./+types/route";
 import { data, useFetcher } from "react-router";
-import { authorizationContext, can } from "../lib/authorization";
-import { requirePermission, requireSameOrigin } from "../lib/authorization.server";
-import { db } from "../lib/db.server";
+import { authorizationContext, can } from "~/lib/authorization";
+import { requirePermission, requireSameOrigin } from "~/lib/authorization.server";
+import { db } from "~/lib/db.server";
 import {
   inviteWorkspaceMember,
   updateMembership,
   WorkspaceServiceError,
-} from "../lib/workspace.server";
+} from "~/lib/workspace.server";
 
 export async function loader({ context }: Route.LoaderArgs) {
   const auth = context.get(authorizationContext)!;

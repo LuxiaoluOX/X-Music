@@ -1,10 +1,10 @@
-import type { Route } from "./+types/admin-platform-accounts";
+import type { Route } from "./+types/route";
 import { data, Form } from "react-router";
-import { authorizationContext } from "../lib/authorization";
-import { auditRequestMetadata, requirePermission, requireSameOrigin } from "../lib/authorization.server";
-import { updatePlatformAccountStatus } from "../lib/accounts.server";
-import { db } from "../lib/db.server";
-import { WorkspaceServiceError } from "../lib/workspace.server";
+import { authorizationContext } from "~/lib/authorization";
+import { auditRequestMetadata, requirePermission, requireSameOrigin } from "~/lib/authorization.server";
+import { updatePlatformAccountStatus } from "~/lib/accounts.server";
+import { db } from "~/lib/db.server";
+import { WorkspaceServiceError } from "~/lib/workspace.server";
 
 export async function loader({ request, context }: Route.LoaderArgs) {
   const auth = context.get(authorizationContext)!;

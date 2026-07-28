@@ -1,9 +1,9 @@
-import type { Route } from "./+types/admin-artists";
+import type { Route } from "./+types/route";
 import { data, useFetcher } from "react-router";
-import { authorizationContext, can } from "../lib/authorization";
-import { auditRequestMetadata, requirePermission, requireSameOrigin } from "../lib/authorization.server";
-import { db } from "../lib/db.server";
-import { setWorkspaceArtistAccess, WorkspaceServiceError } from "../lib/workspace.server";
+import { authorizationContext, can } from "~/lib/authorization";
+import { auditRequestMetadata, requirePermission, requireSameOrigin } from "~/lib/authorization.server";
+import { db } from "~/lib/db.server";
+import { setWorkspaceArtistAccess, WorkspaceServiceError } from "~/lib/workspace.server";
 
 export async function loader({ context }: Route.LoaderArgs) {
   const auth = context.get(authorizationContext)!;

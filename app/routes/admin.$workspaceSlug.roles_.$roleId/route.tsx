@@ -1,10 +1,11 @@
-import type { Route } from "./+types/admin-role-detail";
+import type { Route } from "./+types/route";
 import { data, Form, Link, redirect, useNavigation } from "react-router";
-import { authorizationContext, can } from "../lib/authorization";
-import { requirePermission, requireSameOrigin } from "../lib/authorization.server";
-import { db } from "../lib/db.server";
-import { permissionCatalog, type PermissionKey } from "../lib/permissions";
-import { deleteCustomRole, updateCustomRole, WorkspaceServiceError } from "../lib/workspace.server";
+
+import { authorizationContext, can } from "~/lib/authorization";
+import { requirePermission, requireSameOrigin } from "~/lib/authorization.server";
+import { db } from "~/lib/db.server";
+import { permissionCatalog, type PermissionKey } from "~/lib/permissions";
+import { deleteCustomRole, updateCustomRole, WorkspaceServiceError } from "~/lib/workspace.server";
 
 export async function loader({ params, context }: Route.LoaderArgs) {
   const auth = context.get(authorizationContext)!;

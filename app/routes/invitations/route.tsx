@@ -1,8 +1,8 @@
-import type { Route } from "./+types/invitations";
+import type { Route } from "./+types/route";
 import { data, Form, Link } from "react-router";
-import { requireAuthenticatedUser, requireSameOrigin } from "../lib/authorization.server";
-import { db } from "../lib/db.server";
-import { respondToInvitation, WorkspaceServiceError } from "../lib/workspace.server";
+import { requireAuthenticatedUser, requireSameOrigin } from "~/lib/authorization.server";
+import { db } from "~/lib/db.server";
+import { respondToInvitation, WorkspaceServiceError } from "~/lib/workspace.server";
 
 export async function loader({ request }: Route.LoaderArgs) {
   const user = await requireAuthenticatedUser(request);

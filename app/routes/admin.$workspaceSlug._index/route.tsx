@@ -1,7 +1,7 @@
-import type { Route } from "./+types/admin-dashboard";
+import type { Route } from "./+types/route";
 import { Check, ClockCounterClockwise, IdentificationBadge, MusicNotes, ShieldCheck, UsersThree, Waveform } from "@phosphor-icons/react";
-import { authorizationContext } from "../lib/authorization";
-import { db } from "../lib/db.server";
+import { authorizationContext } from "~/lib/authorization";
+import { db } from "~/lib/db.server";
 
 export async function loader({ context }: Route.LoaderArgs) {
   const auth = context.get(authorizationContext)!;

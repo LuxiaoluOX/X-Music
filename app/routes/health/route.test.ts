@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { loader } from "./health";
+import { loader } from "./route";
 
 describe("health route", () => {
   it("returns an HTTP 200 JSON response without accessing application data", async () => {
