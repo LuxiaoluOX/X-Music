@@ -1,7 +1,7 @@
-import type { Route } from "./+types/home";
+import type { Route } from "./+types/route";
 import { data } from "react-router";
-import { MusicPlayer } from "../components/music-player";
-import { ProductPortal } from "../components/product-portal";
+import { MusicPlayer } from "~/components/music-player";
+import { ProductPortal } from "~/components/product-portal";
 import {
   addTrackToPlaylist,
   createPlaylist,
@@ -10,10 +10,10 @@ import {
   recordPlay,
   savePlaybackProgress,
   setFavorite,
-} from "../lib/library.server";
-import { getCurrentUserSession } from "../lib/session.server";
-import { getTracks } from "../lib/tracks.server";
-import { requireSameOrigin } from "../lib/authorization.server";
+} from "~/lib/library.server";
+import { getCurrentUserSession } from "~/lib/session.server";
+import { getTracks } from "~/lib/tracks.server";
+import { requireSameOrigin } from "~/lib/authorization.server";
 
 export function meta({}: Route.MetaArgs) {
   return [

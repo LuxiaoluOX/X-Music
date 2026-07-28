@@ -1,11 +1,11 @@
-import type { Route } from "./+types/login";
+import type { Route } from "./+types/route";
 import { data, Form, Link, redirect, useNavigation } from "react-router";
-import { authenticateUser, mergeGuestLibrary, safeReturnTo } from "../lib/auth.server";
+import { authenticateUser, mergeGuestLibrary, safeReturnTo } from "~/lib/auth.server";
 import {
   createUserSession,
   getSessionUser,
-} from "../lib/session.server";
-import { requireSameOrigin } from "../lib/authorization.server";
+} from "~/lib/session.server";
+import { requireSameOrigin } from "~/lib/authorization.server";
 
 export function meta() {
   return [{ title: "Sign in | X Music" }];

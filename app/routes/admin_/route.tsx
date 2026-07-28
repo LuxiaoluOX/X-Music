@@ -1,7 +1,7 @@
-import type { Route } from "./+types/admin-index";
+import type { Route } from "./+types/route";
 import { Link } from "react-router";
-import { requireAuthenticatedUser, getEffectivePermissions } from "../lib/authorization.server";
-import { db } from "../lib/db.server";
+import { requireAuthenticatedUser, getEffectivePermissions } from "~/lib/authorization.server";
+import { db } from "~/lib/db.server";
 
 export function meta() {
   return [{ title: "Workspaces | X Music" }];

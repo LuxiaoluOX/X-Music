@@ -1,4 +1,4 @@
-import type { Route } from "./+types/admin-workspace";
+import type { Route } from "./+types/route";
 import { NavLink, Outlet } from "react-router";
 import {
   BellSimple,
@@ -19,10 +19,10 @@ import {
   Waveform,
   X,
 } from "@phosphor-icons/react";
-import { authorizationContext, can } from "../lib/authorization";
-import { requireWorkspaceAccess } from "../lib/authorization.server";
-import { db } from "../lib/db.server";
-import type { PermissionKey } from "../lib/permissions";
+import { authorizationContext, can } from "~/lib/authorization";
+import { requireWorkspaceAccess } from "~/lib/authorization.server";
+import { db } from "~/lib/db.server";
+import type { PermissionKey } from "~/lib/permissions";
 
 export const middleware: Route.MiddlewareFunction[] = [
   async ({ request, params, context }) => {
