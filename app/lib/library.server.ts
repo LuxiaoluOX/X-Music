@@ -13,6 +13,8 @@ type PlaylistLockTestHook = (event: PlaylistLockTestEvent) => Promise<void> | vo
 
 let playlistLockTestHook: PlaylistLockTestHook | undefined;
 
+export class FavoriteMutationError extends Error {}
+
 export function setPlaylistLockTestHook(hook: PlaylistLockTestHook | undefined) {
   if (process.env.NODE_ENV !== "test") {
     throw new Error("Playlist lock test hooks are only available in the test environment.");
@@ -26,7 +28,15 @@ export async function getUserLibrary(userId: string) {
     select: {
       favorites: {
         select: { trackId: true },
-        orderBy: { createdAt: "desc" },
+        where: {
+          track: {
+            is: {
+              status: "PUBLISHED",
+              publishedAt: { not: null },
+            },
+          },
+        },
+        orderBy: [{ createdAt: "desc" }, { trackId: "asc" }],
       },
       playHistory: {
         select: {
@@ -59,10 +69,24 @@ export async function setFavorite(userId: string, trackId: string, favorite: boo
     return false;
   }
 
-  await db.favorite.upsert({
-    where: { userId_trackId: { userId, trackId } },
-    create: { userId, trackId },
-    update: {},
+  await db.$transaction(async (transaction) => {
+    const publishedTrack = await transaction.track.findFirst({
+      where: {
+        id: trackId,
+        status: "PUBLISHED",
+        publishedAt: { not: null },
+      },
+      select: { id: true },
+    });
+    if (!publishedTrack) {
+      throw new FavoriteMutationError("Only published songs can be favorited.");
+    }
+
+    await transaction.favorite.upsert({
+      where: { userId_trackId: { userId, trackId } },
+      create: { userId, trackId },
+      update: {},
+    });
   });
 
   return true;

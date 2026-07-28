@@ -5,6 +5,7 @@ import { ProductPortal } from "../components/product-portal";
 import {
   addTrackToPlaylist,
   createPlaylist,
+  FavoriteMutationError,
   getUserLibrary,
   recordPlay,
   savePlaybackProgress,
@@ -99,10 +100,10 @@ export async function action({ request }: Route.ActionArgs) {
         return data({ ok: false, error: "Unknown player action." }, { status: 400, headers });
     }
   } catch (error) {
-    if (!(error instanceof PlayerActionError)) {
+    if (!(error instanceof PlayerActionError) && !(error instanceof FavoriteMutationError)) {
       console.error("Player action failed", error);
     }
-    const message = error instanceof PlayerActionError
+    const message = error instanceof PlayerActionError || error instanceof FavoriteMutationError
       ? error.message
       : "Unable to update your music library.";
     return data({ ok: false, intent: typeof intent === "string" ? intent : null, error: message }, { status: 400, headers });

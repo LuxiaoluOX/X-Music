@@ -80,8 +80,11 @@ export function ProductPortal({ children, userName }: { children: React.ReactNod
           <div className="mt-9 px-2">
             <p className="xm-kicker">我的歌单 <span>Playlists</span></p>
             <div className="mt-4 space-y-3">
+              <a className="flex w-full items-center gap-3 text-left text-sm text-white/48 hover:text-white" href="#favorites">
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/[0.045]"><Heart size={15} /></span>
+                <span><strong className="block text-xs font-semibold text-white/70">收藏夹</strong><small className="text-[10px] text-white/28">Favorites</small></span>
+              </a>
               {[
-                ["收藏夹", "Favorites", Heart],
                 ["晚安", "Good Night", ClockCounterClockwise],
                 ["驾车", "Drive Mode", Compass],
                 ["新建歌单", "New Playlist", Plus],
