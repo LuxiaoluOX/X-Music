@@ -69,11 +69,17 @@ function Player({ tracks, user, library }: MusicPlayerProps) {
   const activeLyricIndex = currentTrack.lyrics.findIndex(
     (line) => currentTime * 1000 >= line.startMs && currentTime * 1000 < line.endMs,
   );
-  const savedFavorite = library.favoriteTrackIds.includes(currentTrack.id);
   const pendingFavoriteTrackId = favoriteFetcher.formData?.get("trackId");
-  const isFavorite = pendingFavoriteTrackId === currentTrack.id
-    ? favoriteFetcher.formData?.get("favorite") === "true"
-    : savedFavorite;
+  const pendingFavorite = favoriteFetcher.formData?.get("favorite") === "true";
+  const favoriteTrackIds = typeof pendingFavoriteTrackId === "string"
+    ? pendingFavorite
+      ? [pendingFavoriteTrackId, ...library.favoriteTrackIds.filter((trackId) => trackId !== pendingFavoriteTrackId)]
+      : library.favoriteTrackIds.filter((trackId) => trackId !== pendingFavoriteTrackId)
+    : library.favoriteTrackIds;
+  const favoriteTracks = favoriteTrackIds
+    .map((trackId) => tracks.find((track) => track.id === trackId))
+    .filter((track): track is Track => Boolean(track));
+  const isFavorite = favoriteTrackIds.includes(currentTrack.id);
   const resumeProgressMs = library.playHistory.find(
     (entry) => entry.trackId === currentTrack.id && !entry.completed,
   )?.progressMs ?? 0;
@@ -649,6 +655,12 @@ function Player({ tracks, user, library }: MusicPlayerProps) {
               </div>
             </div>
 
+            {favoriteFetcher.data?.error ? (
+              <p className="mb-4 rounded-xl border border-[#ff8868]/25 bg-[#ff8868]/10 px-4 py-3 text-sm text-[#ffad98]" role="alert">
+                {favoriteFetcher.data.error}
+              </p>
+            ) : null}
+
             <div className="space-y-3">
               {currentTrack.lyrics.map((line, index) => {
                 const isActive = index === activeLyricIndex;
@@ -674,6 +686,47 @@ function Player({ tracks, user, library }: MusicPlayerProps) {
                 );
               })}
             </div>
+          </div>
+
+          <div className="scroll-mt-5 rounded-2xl border border-white/[0.075] bg-white/[0.025] p-5" id="favorites">
+            <div className="mb-4 flex items-start justify-between gap-4">
+              <div>
+                <p className="xm-kicker">你的音乐库 <span>Your library</span></p>
+                <h3 className="mt-2 text-lg font-semibold">收藏夹 Favorites</h3>
+              </div>
+              <span className="rounded-full border border-white/12 px-3 py-1.5 text-xs text-white/55">
+                {favoriteTracks.length} tracks
+              </span>
+            </div>
+
+            {favoriteTracks.length === 0 ? (
+              <p className="rounded-2xl border border-dashed border-white/10 px-4 py-6 text-center text-sm text-white/45">
+                还没有收藏歌曲。选择一首已发布歌曲并点击收藏。
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {favoriteTracks.map((track) => {
+                  const trackIndex = tracks.findIndex((candidate) => candidate.id === track.id);
+                  return (
+                    <button
+                      className="flex w-full items-center justify-between rounded-2xl border border-white/8 px-4 py-4 text-left transition hover:bg-white/6"
+                      key={track.id}
+                      onClick={() => selectTrack(trackIndex)}
+                      type="button"
+                    >
+                      <div className="flex min-w-0 items-center gap-4">
+                        <img alt="" className="h-11 w-11 shrink-0 rounded-xl object-cover" src={getTrackCover(track)} />
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-white">{track.title}</p>
+                          <p className="truncate text-sm text-white/55">{track.artist}</p>
+                        </div>
+                      </div>
+                      <span className="ml-4 shrink-0 text-sm text-white/50">{track.durationLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className="rounded-2xl border border-white/[0.075] bg-white/[0.025] p-5">

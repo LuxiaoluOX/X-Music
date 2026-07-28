@@ -222,6 +222,72 @@ describe.sequential("database-backed sessions and account status", () => {
   });
 });
 
+describe.sequential("favorite persistence and publication rules", () => {
+  test("persists published-track favorites idempotently and isolates each user's library", async () => {
+    const user = await createUser("favorite-owner");
+    const otherUser = await createUser("favorite-other");
+    const firstTrack = await createTrack("favorite-first", "PUBLISHED");
+    const secondTrack = await createTrack("favorite-second", "PUBLISHED");
+
+    await library.setFavorite(user.id, firstTrack.id, true);
+    await library.setFavorite(user.id, firstTrack.id, true);
+    await library.setFavorite(user.id, secondTrack.id, true);
+    await db.favorite.update({
+      where: { userId_trackId: { userId: user.id, trackId: firstTrack.id } },
+      data: { createdAt: new Date("2026-01-01T00:00:00.000Z") },
+    });
+    await db.favorite.update({
+      where: { userId_trackId: { userId: user.id, trackId: secondTrack.id } },
+      data: { createdAt: new Date("2026-01-02T00:00:00.000Z") },
+    });
+
+    expect(await db.favorite.count({ where: { userId: user.id } })).toBe(2);
+    expect((await library.getUserLibrary(user.id)).favorites.map((favorite) => favorite.trackId))
+      .toEqual([secondTrack.id, firstTrack.id]);
+    expect((await library.getUserLibrary(otherUser.id)).favorites).toEqual([]);
+
+    await library.setFavorite(user.id, firstTrack.id, false);
+    await library.setFavorite(user.id, firstTrack.id, false);
+    expect((await library.getUserLibrary(user.id)).favorites.map((favorite) => favorite.trackId))
+      .toEqual([secondTrack.id]);
+  });
+
+  test("rejects unpublished tracks while keeping removal idempotent", async () => {
+    const user = await createUser("favorite-publication-guard");
+    const draft = await createTrack("favorite-draft", "DRAFT");
+    const unlisted = await createTrack("favorite-unlisted", "UNLISTED");
+
+    await expect(library.setFavorite(user.id, draft.id, true))
+      .rejects.toThrow("Only published songs can be favorited.");
+    await expect(library.setFavorite(user.id, unlisted.id, true))
+      .rejects.toThrow("Only published songs can be favorited.");
+    await expect(library.setFavorite(user.id, `missing-${randomUUID()}`, true))
+      .rejects.toThrow("Only published songs can be favorited.");
+    await expect(library.setFavorite(user.id, draft.id, false)).resolves.toBe(false);
+    expect(await db.favorite.count({ where: { userId: user.id } })).toBe(0);
+  });
+
+  test("hides an unpublished favorite without deleting it and restores it after republication", async () => {
+    const user = await createUser("favorite-visibility");
+    const track = await createTrack("favorite-visibility-track", "PUBLISHED");
+    await library.setFavorite(user.id, track.id, true);
+
+    await db.track.update({
+      where: { id: track.id },
+      data: { status: "UNLISTED", publishedAt: null },
+    });
+    expect((await library.getUserLibrary(user.id)).favorites).toEqual([]);
+    expect(await db.favorite.count({ where: { userId: user.id, trackId: track.id } })).toBe(1);
+
+    await db.track.update({
+      where: { id: track.id },
+      data: { status: "PUBLISHED", publishedAt: new Date() },
+    });
+    expect((await library.getUserLibrary(user.id)).favorites.map((favorite) => favorite.trackId))
+      .toEqual([track.id]);
+  });
+});
+
 describe.sequential("playlist position integrity", () => {
   test("deterministically proves two independent clients contend for the same row lock", async () => {
     const fixture = await createPlaylistFixture(2);
@@ -558,6 +624,25 @@ describe.sequential("DEV-5 migration safety through prisma migrate deploy", () =
 
 async function createUser(label: string) {
   return db.user.create({ data: { displayName: `${label}-${randomUUID()}` } });
+}
+
+async function createTrack(label: string, status: "DRAFT" | "PUBLISHED" | "UNLISTED") {
+  const suffix = randomUUID();
+  const artist = await db.artist.create({ data: { name: `${label}-artist-${suffix}` } });
+  return db.track.create({
+    data: {
+      title: `${label}-${suffix}`,
+      artistId: artist.id,
+      album: "Integration",
+      durationMs: 60_000,
+      durationLabel: "1:00",
+      coverGradient: "none",
+      audioUrl: `https://example.com/${suffix}.mp3`,
+      accent: "#000",
+      status,
+      publishedAt: status === "PUBLISHED" ? new Date() : null,
+    },
+  });
 }
 
 async function createPlaylistFixture(trackCount: number) {
