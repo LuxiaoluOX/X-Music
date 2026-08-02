@@ -6,6 +6,14 @@ import {
   getSessionUser,
 } from "~/lib/session.server";
 import { requireSameOrigin } from "~/lib/authorization.server";
+import {
+  clearSuccessfulLoginThrottle,
+  createLoginThrottleKeys,
+  getLoginThrottleState,
+  recordFailedLoginAttempt,
+} from "~/lib/login-throttle.server";
+
+const INVALID_CREDENTIALS = "The account, phone number, or password is incorrect.";
 
 export function meta() {
   return [{ title: "Sign in | X Music" }];
@@ -35,16 +43,24 @@ export async function action({ request }: Route.ActionArgs) {
     );
   }
 
+  const throttleKeys = createLoginThrottleKeys(request, identifier);
+  const throttleState = await getLoginThrottleState(throttleKeys);
+  if (throttleState.blocked) return throttledLoginResponse(identifier, throttleState.retryAfterSeconds);
+
   const account = await authenticateUser(identifier, password);
   if (!account) {
+    const failedState = await recordFailedLoginAttempt(throttleKeys);
+    if (failedState.blocked) return throttledLoginResponse(identifier, failedState.retryAfterSeconds);
     return data(
       {
-        error: "The account, phone number, or password is incorrect.",
+        error: INVALID_CREDENTIALS,
         identifier,
       },
       { status: 400 },
     );
   }
+
+  await clearSuccessfulLoginThrottle(throttleKeys);
 
   const currentUser = await getSessionUser(request);
   if (currentUser && currentUser.id !== account.id) {
@@ -56,6 +72,16 @@ export async function action({ request }: Route.ActionArgs) {
       "Set-Cookie": await createUserSession(request, account.id),
     },
   });
+}
+
+function throttledLoginResponse(identifier: string, retryAfterSeconds: number) {
+  return data(
+    { error: INVALID_CREDENTIALS, identifier },
+    {
+      status: 429,
+      headers: { "Retry-After": String(retryAfterSeconds) },
+    },
+  );
 }
 
 export default function Login({ actionData }: Route.ComponentProps) {

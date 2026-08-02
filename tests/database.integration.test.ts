@@ -21,6 +21,9 @@ import {
 type SessionModule = typeof import("../app/lib/session.server");
 type LibraryModule = typeof import("../app/lib/library.server");
 type AccountsModule = typeof import("../app/lib/accounts.server");
+type AuthModule = typeof import("../app/lib/auth.server");
+type LoginRouteModule = typeof import("../app/routes/login/route");
+type LoginThrottleModule = typeof import("../app/lib/login-throttle.server");
 
 const execFileAsync = promisify(execFile);
 const projectPath = fileURLToPath(new URL("..", import.meta.url));
@@ -41,6 +44,9 @@ let db: PrismaClient;
 let sessions: SessionModule;
 let library: LibraryModule;
 let accounts: AccountsModule;
+let auth: AuthModule;
+let loginRoute: LoginRouteModule;
+let loginThrottle: LoginThrottleModule;
 
 beforeAll(async () => {
   originalDatabaseUrl = requireLocalDatabaseUrl();
@@ -61,6 +67,9 @@ beforeAll(async () => {
   sessions = await import("../app/lib/session.server");
   library = await import("../app/lib/library.server");
   accounts = await import("../app/lib/accounts.server");
+  auth = await import("../app/lib/auth.server");
+  loginRoute = await import("../app/routes/login/route");
+  loginThrottle = await import("../app/lib/login-throttle.server");
 }, 120_000);
 
 afterAll(async () => {
@@ -219,6 +228,142 @@ describe.sequential("database-backed sessions and account status", () => {
     expect(await db.auditLog.count({
       where: { action: "account.status_updated", targetId: target.id },
     })).toBe(0);
+  });
+});
+
+describe.sequential("database-backed login throttling", () => {
+  test("returns the same credential error for unknown accounts and wrong passwords", async () => {
+    const username = integrationUsername("generic-error");
+    await auth.registerUser({
+      username,
+      displayName: "Generic Error",
+      password: "correct-password-123",
+    });
+
+    const unknownResponse = await loginAction(loginRequest(
+      integrationUsername("missing"),
+      "wrong-password-123",
+      "203.0.113.10",
+    ));
+    const wrongResponse = await loginAction(loginRequest(
+      username,
+      "wrong-password-123",
+      "203.0.113.11",
+    ));
+
+    expect(loginActionStatus(unknownResponse)).toBe(400);
+    expect(loginActionStatus(wrongResponse)).toBe(400);
+    expect((await loginActionData(unknownResponse)).error)
+      .toBe((await loginActionData(wrongResponse)).error);
+  });
+
+  test("blocks the fifth account failure, returns Retry-After, and stores only digests", async () => {
+    const username = integrationUsername("account-limit");
+    const ipAddress = "203.0.113.20";
+    const keys = loginThrottle.createLoginThrottleKeys(loginRequest(username, "wrong-password-123", ipAddress), username);
+
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
+      const response = await loginAction(loginRequest(username, "wrong-password-123", ipAddress));
+      expect(loginActionStatus(response)).toBe(attempt < 5 ? 400 : 429);
+      if (attempt === 5) {
+        expect(Number(loginActionHeaders(response).get("Retry-After"))).toBeGreaterThan(0);
+      }
+    }
+
+    const buckets = await db.loginThrottleBucket.findMany({
+      where: { OR: [
+        { scope: "identifier", keyHash: keys.identifierHash },
+        { scope: "network", keyHash: keys.networkHash! },
+      ] },
+      orderBy: { scope: "asc" },
+    });
+    expect(buckets).toHaveLength(2);
+    expect(buckets.find((bucket) => bucket.scope === "identifier")?.keyHash).toBe(keys.identifierHash);
+    expect(buckets.find((bucket) => bucket.scope === "network")?.keyHash).toBe(keys.networkHash);
+    expect(JSON.stringify(buckets)).not.toContain(username);
+    expect(JSON.stringify(buckets)).not.toContain(ipAddress);
+  });
+
+  test("enforces the network limit across identifiers", async () => {
+    const ipAddress = "203.0.113.30";
+    for (let attempt = 1; attempt <= 20; attempt += 1) {
+      const response = await loginAction(loginRequest(
+        integrationUsername(`network-${attempt}`),
+        "wrong-password-123",
+        ipAddress,
+      ));
+      expect(loginActionStatus(response)).toBe(attempt < 20 ? 400 : 429);
+    }
+  });
+
+  test("counts concurrent failures atomically without losing updates", async () => {
+    const username = integrationUsername("concurrent");
+    const ipAddress = "203.0.113.31";
+    const responses = await Promise.all(Array.from({ length: 5 }, () =>
+      loginAction(loginRequest(username, "wrong-password-123", ipAddress))));
+    const keys = loginThrottle.createLoginThrottleKeys(
+      loginRequest(username, "wrong-password-123", ipAddress),
+      username,
+    );
+    const bucket = await db.loginThrottleBucket.findUniqueOrThrow({
+      where: { scope_keyHash: { scope: "identifier", keyHash: keys.identifierHash } },
+    });
+
+    expect(bucket.failureCount).toBe(5);
+    expect(bucket.blockedUntil).not.toBeNull();
+    expect(responses.map(loginActionStatus).filter((status) => status === 429)).toHaveLength(1);
+  });
+
+  test("successful login clears the account bucket and keeps sessions isolated", async () => {
+    const firstUsername = integrationUsername("success-a");
+    const secondUsername = integrationUsername("success-b");
+    const password = "correct-password-123";
+    const [first, second] = await Promise.all([
+      auth.registerUser({ username: firstUsername, displayName: "First", password }),
+      auth.registerUser({ username: secondUsername, displayName: "Second", password }),
+    ]);
+    const ipAddress = "203.0.113.40";
+
+    await loginAction(loginRequest(firstUsername, "wrong-password-123", ipAddress));
+    await loginAction(loginRequest(firstUsername, "wrong-password-123", ipAddress));
+    const firstResponse = await loginAction(loginRequest(firstUsername, password, ipAddress));
+    const secondResponse = await loginAction(loginRequest(secondUsername, password, ipAddress));
+
+    expect(loginActionStatus(firstResponse)).toBe(302);
+    expect(loginActionStatus(secondResponse)).toBe(302);
+    const firstCookie = cookieHeader(loginActionHeaders(firstResponse).get("Set-Cookie")!);
+    const secondCookie = cookieHeader(loginActionHeaders(secondResponse).get("Set-Cookie")!);
+    expect((await sessions.getSessionUser(requestWithCookie(firstCookie)))?.id).toBe(first.id);
+    expect((await sessions.getSessionUser(requestWithCookie(secondCookie)))?.id).toBe(second.id);
+    expect(firstCookie).not.toBe(secondCookie);
+
+    const firstKeys = loginThrottle.createLoginThrottleKeys(
+      loginRequest(firstUsername, password, ipAddress),
+      firstUsername,
+    );
+    expect(await db.loginThrottleBucket.findUnique({
+      where: { scope_keyHash: { scope: "identifier", keyHash: firstKeys.identifierHash } },
+    })).toBeNull();
+  });
+
+  test("cleans expired buckets and rejects cross-origin login posts", async () => {
+    const username = integrationUsername("expired");
+    const request = loginRequest(username, "wrong-password-123", "203.0.113.50");
+    const keys = loginThrottle.createLoginThrottleKeys(request, username);
+    await loginThrottle.recordFailedLoginAttempt(keys, new Date(Date.now() - 20 * 60 * 1000));
+
+    expect(await db.loginThrottleBucket.count()).toBeGreaterThan(0);
+    expect(await loginThrottle.getLoginThrottleState(keys)).toEqual({ blocked: false, retryAfterSeconds: 0 });
+    expect(await db.loginThrottleBucket.count({
+      where: { OR: [
+        { scope: "identifier", keyHash: keys.identifierHash },
+        { scope: "network", keyHash: keys.networkHash! },
+      ] },
+    })).toBe(0);
+
+    await expect(loginRoute.action({
+      request: loginRequest(username, "wrong-password-123", "203.0.113.51", "https://evil.example"),
+    } as never)).rejects.toMatchObject({ init: { status: 403 } });
   });
 });
 
@@ -680,6 +825,41 @@ function requestWithCookie(cookie: string) {
 
 function cookieHeader(setCookie: string) {
   return setCookie.split(";", 1)[0];
+}
+
+function integrationUsername(label: string) {
+  return `${label}-${randomUUID().slice(0, 8)}`.slice(0, 30);
+}
+
+function loginRequest(identifier: string, password: string, ipAddress: string, origin = "http://localhost") {
+  return new Request("http://localhost/login", {
+    method: "POST",
+    headers: {
+      Origin: origin,
+      "Content-Type": "application/x-www-form-urlencoded",
+      "x-forwarded-for": ipAddress,
+    },
+    body: new URLSearchParams({ identifier, password }),
+  });
+}
+
+async function loginAction(request: Request) {
+  return loginRoute.action({ request } as never);
+}
+
+type LoginActionResult = Awaited<ReturnType<typeof loginAction>>;
+
+function loginActionStatus(result: LoginActionResult) {
+  return result instanceof Response ? result.status : Number(result.init?.status ?? 200);
+}
+
+function loginActionHeaders(result: LoginActionResult) {
+  return result instanceof Response ? result.headers : new Headers(result.init?.headers);
+}
+
+async function loginActionData(result: LoginActionResult) {
+  if (result instanceof Response) return result.json() as Promise<{ error: string }>;
+  return result.data;
 }
 
 function deferred<T>() {
