@@ -24,6 +24,8 @@ type AccountsModule = typeof import("../app/lib/accounts.server");
 type AuthModule = typeof import("../app/lib/auth.server");
 type LoginRouteModule = typeof import("../app/routes/login/route");
 type LoginThrottleModule = typeof import("../app/lib/login-throttle.server");
+type PlaybackSessionModule = typeof import("../app/lib/playback-session.server");
+type PlaybackSessionRouteModule = typeof import("../app/routes/playback-session/route");
 
 const execFileAsync = promisify(execFile);
 const projectPath = fileURLToPath(new URL("..", import.meta.url));
@@ -47,6 +49,8 @@ let accounts: AccountsModule;
 let auth: AuthModule;
 let loginRoute: LoginRouteModule;
 let loginThrottle: LoginThrottleModule;
+let playbackSession: PlaybackSessionModule;
+let playbackSessionRoute: PlaybackSessionRouteModule;
 
 beforeAll(async () => {
   originalDatabaseUrl = requireLocalDatabaseUrl();
@@ -70,6 +74,8 @@ beforeAll(async () => {
   auth = await import("../app/lib/auth.server");
   loginRoute = await import("../app/routes/login/route");
   loginThrottle = await import("../app/lib/login-throttle.server");
+  playbackSession = await import("../app/lib/playback-session.server");
+  playbackSessionRoute = await import("../app/routes/playback-session/route");
 }, 120_000);
 
 afterAll(async () => {
@@ -78,6 +84,10 @@ afterAll(async () => {
     {
       label: "reset playlist lock hook",
       run: () => library?.setPlaylistLockTestHook(undefined),
+    },
+    {
+      label: "reset playback clear hook",
+      run: () => playbackSession?.setPlaybackClearTestHook(undefined),
     },
     { label: "disconnect Prisma", run: () => db?.$disconnect() },
     {
@@ -433,6 +443,293 @@ describe.sequential("favorite persistence and publication rules", () => {
   });
 });
 
+describe.sequential("playback session persistence and concurrency contract", () => {
+  test("keeps one versioned scene per user and isolates users", async () => {
+    const [firstUser, secondUser] = await Promise.all([
+      createUser("playback-owner-a"),
+      createUser("playback-owner-b"),
+    ]);
+    const [firstTrack, secondTrack] = await Promise.all([
+      createTrack("playback-track-a", "PUBLISHED"),
+      createTrack("playback-track-b", "PUBLISHED"),
+    ]);
+
+    const first = await playbackSession.savePlaybackSession(firstUser.id, {
+      currentTrackId: firstTrack.id,
+      progressMs: 0,
+      completed: false,
+      queueTrackIds: [firstTrack.id, secondTrack.id],
+      expectedVersion: 0,
+    });
+    const second = await playbackSession.savePlaybackSession(secondUser.id, {
+      currentTrackId: secondTrack.id,
+      progressMs: 1_000,
+      completed: false,
+      queueTrackIds: [secondTrack.id],
+      expectedVersion: 0,
+    });
+
+    expect(first).toMatchObject({ currentTrackId: firstTrack.id, version: 1 });
+    expect(second).toMatchObject({ currentTrackId: secondTrack.id, version: 1 });
+    expect(await db.playbackSession.count()).toBeGreaterThanOrEqual(2);
+    expect(await playbackSession.getPlaybackSession(firstUser.id)).toMatchObject({
+      currentTrackId: firstTrack.id,
+      queueTrackIds: [firstTrack.id, secondTrack.id],
+    });
+    expect(await playbackSession.getPlaybackSession(secondUser.id)).toMatchObject({
+      currentTrackId: secondTrack.id,
+      queueTrackIds: [secondTrack.id],
+    });
+  });
+
+  test("rejects stale writes with the latest version and preserves the newer scene", async () => {
+    const user = await createUser("playback-conflict");
+    const track = await createTrack("playback-conflict-track", "PUBLISHED");
+    await playbackSession.savePlaybackSession(user.id, playbackInput(track.id, 0, 0));
+    const latest = await playbackSession.savePlaybackSession(user.id, playbackInput(track.id, 5_000, 1));
+
+    await expect(playbackSession.savePlaybackSession(
+      user.id,
+      playbackInput(track.id, 2_000, 1),
+    )).rejects.toMatchObject({
+      latest: expect.objectContaining({ version: 2, progressMs: 5_000 }),
+    });
+    expect(await playbackSession.getPlaybackSession(user.id)).toMatchObject(latest);
+  });
+
+  test("allows only one of two concurrent writes to advance the same version", async () => {
+    const user = await createUser("playback-concurrent");
+    const track = await createTrack("playback-concurrent-track", "PUBLISHED");
+    await playbackSession.savePlaybackSession(user.id, playbackInput(track.id, 0, 0));
+    const firstClient = createPrismaClient(integrationDatabaseUrl);
+    const secondClient = createPrismaClient(integrationDatabaseUrl);
+
+    const results = await runWithCleanup(
+      () => Promise.allSettled([
+        playbackSession.savePlaybackSession(
+          user.id,
+          playbackInput(track.id, 10_000, 1),
+          firstClient,
+        ),
+        playbackSession.savePlaybackSession(
+          user.id,
+          playbackInput(track.id, 20_000, 1),
+          secondClient,
+        ),
+      ]),
+      [
+        { label: "disconnect first playback client", run: () => firstClient.$disconnect() },
+        { label: "disconnect second playback client", run: () => secondClient.$disconnect() },
+      ],
+    );
+
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+    const rejected = results.find((result) => result.status === "rejected");
+    expect(rejected).toMatchObject({
+      reason: expect.objectContaining({
+        latest: expect.objectContaining({ version: 2 }),
+      }),
+    });
+    expect(await playbackSession.getPlaybackSession(user.id)).toMatchObject({ version: 2 });
+  });
+
+  test("accepts start, near-end, and completed positions while rejecting invalid scenes", async () => {
+    const user = await createUser("playback-boundaries");
+    const current = await createTrack("playback-boundary-current", "PUBLISHED");
+    const draft = await createTrack("playback-boundary-draft", "DRAFT");
+
+    await expect(playbackSession.savePlaybackSession(user.id, {
+      ...playbackInput(current.id, 0, 0),
+      queueTrackIds: [current.id, draft.id],
+    })).rejects.toThrow("unavailable tracks");
+    await expect(playbackSession.savePlaybackSession(
+      user.id,
+      playbackInput(current.id, current.durationMs + 1, 0),
+    )).rejects.toThrow("exceeds the current track duration");
+    await expect(playbackSession.savePlaybackSession(user.id, {
+      ...playbackInput(current.id, current.durationMs - 1, 0),
+      completed: true,
+    })).rejects.toThrow("must be saved at the track duration");
+
+    expect(await playbackSession.savePlaybackSession(
+      user.id,
+      playbackInput(current.id, 0, 0),
+    )).toMatchObject({ progressMs: 0, completed: false, version: 1 });
+    expect(await playbackSession.savePlaybackSession(
+      user.id,
+      playbackInput(current.id, current.durationMs - 1, 1),
+    )).toMatchObject({ progressMs: current.durationMs - 1, completed: false, version: 2 });
+    expect(await playbackSession.savePlaybackSession(user.id, {
+      ...playbackInput(current.id, current.durationMs, 2),
+      completed: true,
+    })).toMatchObject({ progressMs: current.durationMs, completed: true, version: 3 });
+  });
+
+  test("filters unpublished and deleted tracks when a saved scene is read", async () => {
+    const user = await createUser("playback-filter");
+    const [current, queued] = await Promise.all([
+      createTrack("playback-filter-current", "PUBLISHED"),
+      createTrack("playback-filter-queued", "PUBLISHED"),
+    ]);
+    await playbackSession.savePlaybackSession(user.id, {
+      ...playbackInput(current.id, 1_000, 0),
+      queueTrackIds: [current.id, queued.id],
+    });
+
+    await db.track.update({
+      where: { id: queued.id },
+      data: { status: "UNLISTED", publishedAt: null },
+    });
+    expect(await playbackSession.getPlaybackSession(user.id)).toMatchObject({
+      currentTrackId: current.id,
+      queueTrackIds: [current.id],
+    });
+
+    await db.track.delete({ where: { id: current.id } });
+    expect(await playbackSession.getPlaybackSession(user.id)).toMatchObject({
+      currentTrackId: null,
+      queueTrackIds: [],
+    });
+  });
+
+  test("clears history and the scene atomically", async () => {
+    const user = await createUser("playback-clear");
+    const track = await createTrack("playback-clear-track", "PUBLISHED");
+    await library.recordPlay(user.id, track.id, 1_000);
+    await playbackSession.savePlaybackSession(user.id, playbackInput(track.id, 1_000, 0));
+
+    try {
+      playbackSession.setPlaybackClearTestHook(() => {
+        throw new Error("intentional playback clear failure");
+      });
+      await expect(playbackSession.clearPlaybackData(user.id))
+        .rejects.toThrow("intentional playback clear failure");
+    } finally {
+      playbackSession.setPlaybackClearTestHook(undefined);
+    }
+    expect(await db.playHistory.count({ where: { userId: user.id } })).toBe(1);
+    expect(await db.playbackSession.count({ where: { userId: user.id } })).toBe(1);
+
+    await expect(playbackSession.clearPlaybackData(user.id)).resolves.toEqual({
+      historyCount: 1,
+      sessionCount: 1,
+    });
+    expect(await db.playHistory.count({ where: { userId: user.id } })).toBe(0);
+    expect(await db.playbackSession.count({ where: { userId: user.id } })).toBe(0);
+  });
+
+  test("requires login and same-origin writes on the resource route", async () => {
+    await expect(playbackSessionRoute.loader({
+      request: new Request("http://localhost/playback-session"),
+    } as never)).rejects.toMatchObject({ status: 302 });
+
+    const user = await createAuthenticatedUser("playback-route");
+    const track = await createTrack("playback-route-track", "PUBLISHED");
+    const cookie = cookieHeader(
+      await sessions.createUserSession(new Request("http://localhost/login"), user.id),
+    );
+    await expect(playbackSessionRoute.action({
+      request: playbackSessionRequest(cookie, track.id, "https://evil.example"),
+    } as never)).rejects.toMatchObject({ init: { status: 403 } });
+
+    const saved = await playbackSessionRoute.action({
+      request: playbackSessionRequest(cookie, track.id),
+    } as never);
+    expect(readRouteStatus(saved)).toBe(200);
+    expect(readRouteData(saved)).toMatchObject({
+      ok: true,
+      session: { currentTrackId: track.id, version: 1 },
+    });
+
+    const loaded = await playbackSessionRoute.loader({
+      request: new Request("http://localhost/playback-session", {
+        headers: { Cookie: cookie },
+      }),
+    } as never);
+    expect(readRouteData(loaded)).toMatchObject({
+      ok: true,
+      session: { currentTrackId: track.id, version: 1 },
+    });
+
+    const stale = await playbackSessionRoute.action({
+      request: playbackSessionRequest(cookie, track.id),
+    } as never);
+    expect(readRouteStatus(stale)).toBe(409);
+    expect(readRouteData(stale)).toMatchObject({
+      ok: false,
+      latest: { currentTrackId: track.id, version: 1 },
+    });
+  });
+
+  test("enforces database constraints for progress, version, and queue size", async () => {
+    const user = await createUser("playback-database-constraints");
+    const track = await createTrack("playback-database-constraints-track", "PUBLISHED");
+    const base = {
+      userId: user.id,
+      currentTrackId: track.id,
+      queueTrackIds: [track.id],
+    };
+
+    await expect(db.playbackSession.create({
+      data: { ...base, progressMs: -1 },
+    })).rejects.toThrow();
+    await expect(db.playbackSession.create({
+      data: { ...base, version: 0 },
+    })).rejects.toThrow();
+    await expect(db.playbackSession.create({
+      data: {
+        ...base,
+        queueTrackIds: Array.from({ length: 201 }, (_, index) => `track-${index}`),
+      },
+    })).rejects.toThrow();
+    expect(await db.playbackSession.count({ where: { userId: user.id } })).toBe(0);
+  });
+
+  test("documents an isolated rollback that leaves PlayHistory intact", async () => {
+    const temporary = await databases.createInitialized("playback_rollback", async ({ connectionString }) => {
+      await prismaMigrateDeploy(connectionString);
+      const client = new pg.Client({ connectionString });
+      await client.connect();
+      return client;
+    });
+
+    await runWithCleanup(async () => {
+      await temporary.value.query(`
+        INSERT INTO "User" ("id", "displayName", "createdAt", "updatedAt")
+        VALUES ('rollback-user', 'Rollback User', NOW(), NOW());
+        INSERT INTO "Artist" ("id", "name", "createdAt", "updatedAt")
+        VALUES ('rollback-artist', 'Rollback Artist', NOW(), NOW());
+        INSERT INTO "Track" (
+          "id", "title", "artistId", "album", "durationMs", "durationLabel",
+          "coverGradient", "audioUrl", "accent", "status", "publishedAt", "createdAt", "updatedAt"
+        ) VALUES (
+          'rollback-track', 'Rollback Track', 'rollback-artist', 'Rollback', 60000, '1:00',
+          'none', 'https://example.com/rollback.mp3', '#000', 'PUBLISHED', NOW(), NOW(), NOW()
+        );
+        INSERT INTO "PlayHistory" (
+          "id", "userId", "trackId", "progressMs", "playCount", "completed",
+          "lastPlayedAt", "createdAt", "updatedAt"
+        ) VALUES ('rollback-history', 'rollback-user', 'rollback-track', 1000, 1, false, NOW(), NOW(), NOW());
+        INSERT INTO "PlaybackSession" (
+          "userId", "currentTrackId", "progressMs", "completed", "queueTrackIds",
+          "version", "createdAt", "updatedAt"
+        ) VALUES (
+          'rollback-user', 'rollback-track', 1000, false, '["rollback-track"]'::jsonb, 1, NOW(), NOW()
+        );
+        DROP TABLE "PlaybackSession";
+      `);
+      const history = await temporary.value.query(
+        `SELECT "id" FROM "PlayHistory" WHERE "id" = 'rollback-history'`,
+      );
+      expect(history.rows).toEqual([{ id: "rollback-history" }]);
+    }, [
+      { label: "close playback rollback client", run: () => temporary.value.end() },
+      { label: "drop playback rollback database", run: () => databases.drop(temporary.name) },
+    ]);
+  }, 60_000);
+});
+
 describe.sequential("playlist position integrity", () => {
   test("deterministically proves two independent clients contend for the same row lock", async () => {
     const fixture = await createPlaylistFixture(2);
@@ -771,6 +1068,15 @@ async function createUser(label: string) {
   return db.user.create({ data: { displayName: `${label}-${randomUUID()}` } });
 }
 
+async function createAuthenticatedUser(label: string) {
+  return db.user.create({
+    data: {
+      displayName: `${label}-${randomUUID()}`,
+      passwordHash: "integration-test-password-hash",
+    },
+  });
+}
+
 async function createTrack(label: string, status: "DRAFT" | "PUBLISHED" | "UNLISTED") {
   const suffix = randomUUID();
   const artist = await db.artist.create({ data: { name: `${label}-artist-${suffix}` } });
@@ -841,6 +1147,38 @@ function loginRequest(identifier: string, password: string, ipAddress: string, o
     },
     body: new URLSearchParams({ identifier, password }),
   });
+}
+
+function playbackInput(trackId: string, progressMs: number, expectedVersion: number) {
+  return {
+    currentTrackId: trackId,
+    progressMs,
+    completed: false,
+    queueTrackIds: [trackId],
+    expectedVersion,
+  };
+}
+
+function playbackSessionRequest(cookie: string, trackId: string, origin = "http://localhost") {
+  return new Request("http://localhost/playback-session", {
+    method: "PUT",
+    headers: {
+      Cookie: cookie,
+      Origin: origin,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(playbackInput(trackId, 1_000, 0)),
+  });
+}
+
+function readRouteStatus(result: unknown) {
+  if (result instanceof Response) return result.status;
+  return Number((result as { init?: { status?: number } }).init?.status ?? 200);
+}
+
+function readRouteData(result: unknown) {
+  if (result instanceof Response) throw new Error("Expected a typed route data result.");
+  return (result as { data: unknown }).data;
 }
 
 async function loginAction(request: Request) {
