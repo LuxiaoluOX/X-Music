@@ -1,6 +1,9 @@
 import { db } from "./db.server";
 import { hashPassword, verifyPassword } from "./password.server";
 
+const INVALID_ACCOUNT_PASSWORD_HASH =
+  "scrypt$c9f1e6e52c6d3e0a7b7b11d00f5ca9c1$41b451987c2362f46e4464959635181f1a766d6ab9dd37c30938ec9499cba784d057f57656d33b1ae123c68d7ee4a636afaa2476a4fa7ae0033424643f2b2681";
+
 export async function authenticateUser(identifier: string, password: string) {
   const normalizedIdentifier = identifier.trim().toLowerCase();
   const normalizedPhone = normalizePhone(identifier);
@@ -15,7 +18,11 @@ export async function authenticateUser(identifier: string, password: string) {
     },
   });
 
-  if (!user?.passwordHash || !(await verifyPassword(password, user.passwordHash))) {
+  const passwordMatches = await verifyPassword(
+    password,
+    user?.passwordHash ?? INVALID_ACCOUNT_PASSWORD_HASH,
+  );
+  if (!user?.passwordHash || !passwordMatches) {
     return null;
   }
 

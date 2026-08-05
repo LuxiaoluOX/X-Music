@@ -132,6 +132,21 @@ model Session {
   @@index([expiresAt])
 }
 
+model LoginThrottleBucket {
+  id              String   @id @default(cuid())
+  scope           String
+  keyHash         String
+  failureCount    Int
+  windowStartedAt DateTime
+  blockedUntil    DateTime?
+  expiresAt       DateTime
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([scope, keyHash])
+  @@index([expiresAt])
+}
+
 model Workspace {
   id          String                @id @default(cuid())
   slug        String                @unique
