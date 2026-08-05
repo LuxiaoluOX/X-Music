@@ -56,25 +56,26 @@ model Artist {
 }
 
 model Track {
-  id            String         @id @default(cuid())
-  title         String
-  artistId      String
-  artist        Artist         @relation(fields: [artistId], references: [id], onDelete: Restrict)
-  album         String
-  durationMs    Int
-  durationLabel String
-  coverGradient String
-  coverUrl      String?
-  audioUrl      String
-  accent        String
-  status        TrackStatus    @default(DRAFT)
-  publishedAt   DateTime?
-  lyrics        LyricLine[]
-  favorites     Favorite[]
-  playHistory   PlayHistory[]
-  playlistItems PlaylistItem[]
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
+  id               String            @id @default(cuid())
+  title            String
+  artistId         String
+  artist           Artist            @relation(fields: [artistId], references: [id], onDelete: Restrict)
+  album            String
+  durationMs       Int
+  durationLabel    String
+  coverGradient    String
+  coverUrl         String?
+  audioUrl         String
+  accent           String
+  status           TrackStatus       @default(DRAFT)
+  publishedAt      DateTime?
+  lyrics           LyricLine[]
+  favorites        Favorite[]
+  playHistory      PlayHistory[]
+  playbackSessions PlaybackSession[]
+  playlistItems    PlaylistItem[]
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
 
   @@index([artistId])
   @@index([status, createdAt])
@@ -107,6 +108,7 @@ model User {
   status            UserStatus            @default(ACTIVE)
   favorites         Favorite[]
   playHistory       PlayHistory[]
+  playbackSession   PlaybackSession?
   playlists         Playlist[]
   sessions          Session[]
   memberships       WorkspaceMembership[] @relation("MembershipUser")
@@ -133,15 +135,15 @@ model Session {
 }
 
 model LoginThrottleBucket {
-  id              String   @id @default(cuid())
+  id              String    @id @default(cuid())
   scope           String
   keyHash         String
   failureCount    Int
   windowStartedAt DateTime
   blockedUntil    DateTime?
   expiresAt       DateTime
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   @@unique([scope, keyHash])
   @@index([expiresAt])
@@ -284,6 +286,21 @@ model PlayHistory {
   @@unique([userId, trackId])
   @@index([userId, lastPlayedAt])
   @@index([trackId])
+}
+
+model PlaybackSession {
+  userId         String   @id
+  currentTrackId String?
+  progressMs     Int      @default(0)
+  completed      Boolean  @default(false)
+  queueTrackIds  Json
+  version        Int      @default(1)
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  currentTrack   Track?   @relation(fields: [currentTrackId], references: [id], onDelete: SetNull)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([currentTrackId])
 }
 
 model Playlist {

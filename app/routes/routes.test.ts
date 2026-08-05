@@ -40,7 +40,7 @@ describe("file-system route manifest", () => {
     expect(root).toMatchObject({ id: "root", path: "", file: "root.tsx" });
 
     const routes = flattenRoutes(root.children ?? [], root.id);
-    expect(routes).toHaveLength(16);
+    expect(routes).toHaveLength(17);
     expect(routes).toEqual(expect.arrayContaining([
       { id: "routes/_index", file: "routes/_index/route.tsx", index: true, path: undefined, parentId: "root" },
       { id: "routes/admin.$workspaceSlug", file: "routes/admin.$workspaceSlug/route.tsx", index: undefined, path: "admin/:workspaceSlug", parentId: "root" },
@@ -57,6 +57,7 @@ describe("file-system route manifest", () => {
       { id: "routes/invitations", file: "routes/invitations/route.tsx", index: undefined, path: "invitations", parentId: "root" },
       { id: "routes/login", file: "routes/login/route.tsx", index: undefined, path: "login", parentId: "root" },
       { id: "routes/logout", file: "routes/logout/route.tsx", index: undefined, path: "logout", parentId: "root" },
+      { id: "routes/playback-session", file: "routes/playback-session/route.ts", index: undefined, path: "playback-session", parentId: "root" },
       { id: "routes/register", file: "routes/register/route.tsx", index: undefined, path: "register", parentId: "root" },
     ]));
     expect(routes.every(({ file }) => !/\.(test|spec)\.[jt]sx?$/.test(file))).toBe(true);
